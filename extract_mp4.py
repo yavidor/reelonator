@@ -29,8 +29,8 @@ def _find_video_node(obj: Any, shortcode: Optional[str]) -> Optional[dict[str, A
     return None
 
 
-def extract_mp4_url(html: str, shortcode: Optional[str] = None) -> tuple[str, Optional[str]]:
-    """Return (mp4_url, detected_shortcode) from an Instagram reel HTML page."""
+def extract_reel_node(html: str, shortcode: Optional[str] = None) -> dict[str, Any]:
+    """Return the matched reel media node dict from an Instagram reel HTML page."""
     for script_body in SCRIPT_RE.findall(html):
         if "video_versions" not in script_body:
             continue
@@ -40,13 +40,17 @@ def extract_mp4_url(html: str, shortcode: Optional[str] = None) -> tuple[str, Op
             continue
 
         node = _find_video_node(data, shortcode)
-        if node is not None:
-            url = node["video_versions"][0].get("url")
-            if url:
-                return url, node.get("code") or shortcode
+        if node is not None and node["video_versions"][0].get("url"):
+            return node
 
     target = f" for shortcode '{shortcode}'" if shortcode else ""
     raise ValueError(f"Could not find video_versions{target} in the HTML response.")
+
+
+def extract_mp4_url(html: str, shortcode: Optional[str] = None) -> tuple[str, Optional[str]]:
+    """Return (mp4_url, detected_shortcode) from an Instagram reel HTML page."""
+    node = extract_reel_node(html, shortcode)
+    return node["video_versions"][0]["url"], node.get("code") or shortcode
 
 
 def download_mp4(url: str, output_path: str) -> int:
@@ -89,6 +93,11 @@ def main() -> int:
         action="store_true",
         help="Print the extracted MP4 URL to stdout without downloading.",
     )
+    parser.add_argument(
+        "-m",
+        "--metadata",
+        help="Optional path to save the extracted reel metadata JSON.",
+    )
     args = parser.parse_args()
 
     if args.input:
@@ -100,10 +109,17 @@ def main() -> int:
         html = sys.stdin.read()
 
     try:
-        mp4_url, detected_code = extract_mp4_url(html, args.shortcode)
+        node = extract_reel_node(html, args.shortcode)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+    if args.metadata:
+        with open(args.metadata, "w", encoding="utf-8") as f:
+            json.dump(node, f, ensure_ascii=False, indent=4)
+
+    mp4_url = node["video_versions"][0]["url"]
+    detected_code = node.get("code") or args.shortcode
 
     if args.url_only:
         print(mp4_url)
